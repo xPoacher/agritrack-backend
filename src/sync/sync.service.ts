@@ -1,0 +1,198 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, MoreThan, Repository } from 'typeorm';
+import { CropCycle } from '../crop-cycle.entity';
+import { Offer } from './offer.entity';
+import { Farmer } from '../auth/farmer.entity';
+import { SmsService } from '../sms/sms.service';
+
+const generateId = () =>
+  Array.from({ length: 16 }, () =>
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[Math.floor(Math.random() * 62)]
+  ).join('');
+
+@Injectable()
+export class SyncService {
+  constructor(
+    @InjectRepository(CropCycle) private readonly cropRepo: Repository<CropCycle>,
+    @InjectRepository(Offer) private readonly offerRepo: Repository<Offer>,
+    @InjectRepository(Farmer) private readonly farmerRepo: Repository<Farmer>,
+    private readonly smsService: SmsService,
+  ) {}
+
+  async pullChanges(lastPulledAt: number, farmerId: string) {
+    const isInitial = !lastPulledAt || lastPulledAt === 0;
+    const crops = isInitial
+      ? await this.cropRepo.find({ where: { farmerId } })
+      : await this.cropRepo.find({ where: { farmerId, lastModified: MoreThan(lastPulledAt) } });
+
+    const formatCrop = (c: CropCycle) => ({
+      id: c.id,
+      crop_type: c.cropType,
+      expected_yield: Number(c.expectedYield),
+      quantity_available: Number(c.quantityAvailable),
+      location: c.location,
+      harvest_status: c.harvestStatus,
+      date_planted: Number(c.datePlanted),
+      estimated_harvest_date: c.estimatedHarvestDate ? Number(c.estimatedHarvestDate) : null,
+      farmer_id: c.farmerId,
+    });
+
+    const allFarmerCrops = await this.cropRepo.find({ where: { farmerId } });
+    const cropIds = allFarmerCrops.map((c) => c.id);
+    const offers = cropIds.length
+      ? await this.offerRepo.find({ where: { cropId: In(cropIds) } })
+      : [];
+
+    const formatOffer = (o: Offer) => ({
+      id: o.id,
+      crop_id: o.cropId,
+      buyer_email: o.buyerEmail,
+      company_name: o.companyName,
+      offered_price_per_kg: Number(o.offeredPricePerKg),
+      status: o.status,
+    });
+
+    return {
+      changes: {
+        crop_cycles: {
+          created: isInitial ? crops.map(formatCrop) : [],
+          updated: isInitial ? [] : crops.map(formatCrop),
+          deleted: [],
+        },
+        offers: {
+          created: isInitial ? offers.map(formatOffer) : [],
+          updated: isInitial ? [] : offers.map(formatOffer),
+          deleted: [],
+        },
+      },
+      timestamp: Date.now(),
+    };
+  }
+
+  async pushChanges(changes: any, farmerId: string) {
+    const now = Date.now();
+    const upsertCrops = [
+      ...(changes?.crop_cycles?.created || []),
+      ...(changes?.crop_cycles?.updated || []),
+    ];
+
+    for (const raw of upsertCrops) {
+      const entity = this.cropRepo.create({
+        id: raw.id,
+        cropType: raw.crop_type,
+        expectedYield: Number(raw.expected_yield),
+        quantityAvailable: Number(raw.quantity_available ?? 0),
+        location: raw.location,
+        harvestStatus: raw.harvest_status,
+        datePlanted: Number(raw.date_planted || now),
+        estimatedHarvestDate: raw.estimated_harvest_date ? Number(raw.estimated_harvest_date) : null,
+        farmerId,
+        lastModified: now,
+      });
+      await this.cropRepo.save(entity);
+    }
+
+    if (changes?.crop_cycles?.deleted?.length) {
+      await this.cropRepo.delete({ id: In(changes.crop_cycles.deleted), farmerId });
+    }
+
+    const updatedOffers = changes?.offers?.updated || [];
+    for (const rawOffer of updatedOffers) {
+      const existing = await this.offerRepo.findOne({ where: { id: rawOffer.id } });
+      if (!existing) continue;
+      // NFR3 Conflict Rule: USSD decision takes precedence if already resolved offline via USSD
+      if (existing.status.includes('USSD')) continue;
+
+      existing.status = rawOffer.status;
+      if (rawOffer.offered_price_per_kg) {
+        existing.offeredPricePerKg = Number(rawOffer.offered_price_per_kg);
+      }
+      await this.offerRepo.save(existing);
+    }
+
+    return { success: true };
+  }
+
+  async getMarketplace(harvestFrom?: string, harvestTo?: string) {
+    const allCrops = await this.cropRepo.find();
+    const allOffers = await this.offerRepo.find();
+    const farmers = await this.farmerRepo.find();
+
+    const fromTs = harvestFrom ? Date.parse(harvestFrom) : null;
+    const toTs = harvestTo ? Date.parse(harvestTo) : null;
+
+    return allCrops
+      .filter((c) => Number(c.quantityAvailable) > 0 || c.harvestStatus === 'Planted')
+      .filter((c) => {
+        if (!fromTs && !toTs) return true;
+        if (!c.estimatedHarvestDate) return false;
+        const est = Number(c.estimatedHarvestDate);
+        if (fromTs && !Number.isNaN(fromTs) && est < fromTs) return false;
+        if (toTs && !Number.isNaN(toTs) && est > toTs) return false;
+        return true;
+      })
+      .map((crop) => {
+        const farmer = farmers.find((f) => f.phone === crop.farmerId);
+        const farmerCrops = allCrops.filter((c) => c.farmerId === crop.farmerId);
+        const harvested = farmerCrops.filter((c) => c.harvestStatus === 'Harvested').length;
+        const successRate = farmerCrops.length ? Math.round((harvested / farmerCrops.length) * 100) : 100;
+        const bids = allOffers.filter((o) => o.cropId === crop.id);
+        const topBid = bids.length ? Math.max(...bids.map((b) => Number(b.offeredPricePerKg))) : null;
+
+        return {
+          ...crop,
+          farmerName: farmer?.name || crop.farmerId,
+          successRate: `${successRate}%`,
+          topBid,
+        };
+      });
+  }
+
+  async createOffer(cropId: string, buyerEmail: string, companyName: string, price: number) {
+    const crop = await this.cropRepo.findOne({ where: { id: cropId } });
+    if (!crop) throw new NotFoundException('Crop batch not found');
+
+    const offer = this.offerRepo.create({
+      id: generateId(),
+      cropId,
+      buyerEmail,
+      companyName: companyName || buyerEmail,
+      offeredPricePerKg: price,
+      status: 'Pending',
+    });
+    await this.offerRepo.save(offer);
+
+    if (crop.farmerId) {
+      const ussdCode = process.env.USSD_CODE || '*384*1234#';
+      await this.smsService.sendSms(
+        crop.farmerId,
+        `AgriTrack Bid: ${offer.companyName} offered KES ${price}/kg for your ${crop.cropType}. Open app or dial ${ussdCode} to respond.`
+      );
+    }
+
+    return { success: true, offer };
+  }
+
+  async respondToCounter(offerId: string, buyerEmail: string, status: string) {
+    await this.offerRepo.update({ id: offerId, buyerEmail }, { status });
+    return { success: true };
+  }
+
+  async getBuyerDashboard(buyerEmail: string) {
+    const myOffers = await this.offerRepo.find({ where: { buyerEmail } });
+    const allCrops = await this.cropRepo.find();
+    const farmers = await this.farmerRepo.find();
+
+    return myOffers.map((offer) => {
+      const crop = allCrops.find((c) => c.id === offer.cropId);
+      const farmer = farmers.find((f) => f.phone === crop?.farmerId);
+      return {
+        ...offer,
+        cropType: crop?.cropType || 'Unknown Crop',
+        farmerContact: farmer ? `${farmer.name} (${farmer.phone})` : crop?.farmerId || 'Unknown',
+        location: crop?.location || 'Unknown Location',
+      };
+    });
+  }
+}
