@@ -9,49 +9,46 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import * as nodemailer from 'nodemailer';
 import { randomInt } from 'crypto';
 import { Buyer } from './buyer.entity';
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  private transporter: nodemailer.Transporter | null = null;
 
   constructor(
     @InjectRepository(Buyer) private readonly buyerRepo: Repository<Buyer>,
     private readonly jwtService: JwtService,
-  ) {
-    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-      this.transporter = nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 587,
-        secure: false,
-        family: 4,
-        auth: {
-          user: process.env.EMAIL_USER,
-          pass: process.env.EMAIL_PASS.replace(/\s+/g, ''),
-        },
-      } as any);
-    }
-  }
+  ) {}
 
   private async sendEmailCode(email: string, subject: string, code: string) {
-    if (!this.transporter) {
+    const apiKey = process.env.BREVO_API_KEY?.trim();
+    const senderEmail = process.env.EMAIL_USER?.trim();
+
+    if (!apiKey || !senderEmail) {
       this.logger.log(`[DEV EMAIL -> ${email}] ${subject}: ${code}`);
       return;
     }
-    try {
-      await this.transporter.sendMail({
-        from: `"AgriTrack Portal" <${process.env.EMAIL_USER}>`,
-        to: email,
+
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': apiKey,
+      },
+      body: JSON.stringify({
+        sender: { name: 'AgriTrack Portal', email: senderEmail },
+        to: [{ email }],
         subject,
-        text: `Your AgriTrack verification code is: ${code}\nThis code expires in 10 minutes.`,
-      });
-    } catch (err: any) {
-      const detail = err?.response || err?.message || String(err);
-      this.logger.error(`Failed to send email to ${email}: ${detail}`);
-      throw new BadRequestException(`Failed to send verification email: ${detail}`);
+        textContent: `Your AgriTrack verification code is: ${code}\nThis code expires in 10 minutes.`,
+      }),
+    });
+
+    if (!res.ok) {
+      const detail = await res.text();
+      this.logger.error(`Failed to send email to ${email}: ${res.status} ${detail}`);
+      throw new BadRequestException(`Failed to send verification email (${res.status}).`);
     }
   }
 
