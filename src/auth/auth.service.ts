@@ -178,4 +178,50 @@ export class AuthService {
       role,
     };
   }
+
+  async forgotPassword(rawEmail: string) {
+    const email = (rawEmail || '').trim().toLowerCase();
+    if (!email) {
+      throw new BadRequestException('Email is required.');
+    }
+
+    const buyer = await this.buyerRepo.findOne({ where: { email } });
+    if (!buyer || !buyer.isVerified) {
+      throw new BadRequestException('No verified account found with this email.');
+    }
+
+    const code = randomInt(100000, 1000000).toString();
+    buyer.verificationCode = code;
+    buyer.codeExpiresAt = String(Date.now() + 10 * 60 * 1000);
+    await this.buyerRepo.save(buyer);
+
+    await this.sendEmailCode(email, 'AgriTrack Password Reset Code', code);
+
+    return { ok: true, message: 'Password reset code sent to your email.' };
+  }
+
+  async resetPassword(rawEmail: string, code: string, newPassword: string) {
+    const email = (rawEmail || '').trim().toLowerCase();
+    if (!email || !code?.trim() || !newPassword || newPassword.length < 6) {
+      throw new BadRequestException('Email, reset code, and a new password (min 6 chars) are required.');
+    }
+
+    const buyer = await this.buyerRepo.findOne({ where: { email } });
+    if (!buyer || !buyer.verificationCode) {
+      throw new BadRequestException('No active password reset request found.');
+    }
+    if (!buyer.codeExpiresAt || Number(buyer.codeExpiresAt) < Date.now()) {
+      throw new BadRequestException('Reset code expired.');
+    }
+    if (buyer.verificationCode !== String(code).trim()) {
+      throw new BadRequestException('Invalid reset code.');
+    }
+
+    buyer.password = await bcrypt.hash(newPassword, 10);
+    buyer.verificationCode = null;
+    buyer.codeExpiresAt = null;
+    await this.buyerRepo.save(buyer);
+
+    return { ok: true, message: 'Password updated successfully. You can now log in.' };
+  }
 }

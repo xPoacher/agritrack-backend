@@ -24,4 +24,14 @@ export class AuthController {
   verifyLogin(@Body() body: { email: string; code: string }) {
     return this.authService.verifyLogin(body.email, body.code);
   }
+
+  @Post('forgot-password')
+  forgotPassword(@Body() body: { email: string }) {
+    return this.authService.forgotPassword(body.email);
+  }
+
+  @Post('reset-password')
+  resetPassword(@Body() body: { email: string; code: string; newPassword: string }) {
+    return this.authService.resetPassword(body.email, body.code, body.newPassword);
+  }
 }
