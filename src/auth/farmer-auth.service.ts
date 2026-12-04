@@ -37,12 +37,16 @@ export class FarmerAuthService {
     farmer.otpAttempts = 0;
     await this.farmerRepo.save(farmer);
 
-    await this.smsService.sendSms(
+    const smsResult = await this.smsService.sendSms(
       phone,
       `AgriTrack verification code: ${code}. Expires in 10 minutes.`
     );
 
-    return { ok: true, phone };
+    return {
+      ok: true,
+      phone,
+      ...(smsResult.deliveredLive ? {} : { devCode: code }),
+    };
   }
 
   async verifyOtp(rawPhone: string, code: string) {
