@@ -140,8 +140,13 @@ export class SyncService {
       .map((crop) => {
         const farmer = farmers.find((f) => f.phone === crop.farmerId);
         const farmerCrops = allCrops.filter((c) => c.farmerId === crop.farmerId);
-        const harvested = farmerCrops.filter((c) => c.harvestStatus === 'Harvested').length;
-        const successRate = farmerCrops.length ? Math.round((harvested / farmerCrops.length) * 100) : 100;
+        const farmerCropIds = new Set(farmerCrops.map((c) => c.id));
+        const farmerOffers = allOffers.filter((o) => farmerCropIds.has(o.cropId));
+        const acceptedOffers = farmerOffers.filter((o) => o.status?.startsWith('Accepted')).length;
+        const resolvedOffers = farmerOffers.filter(
+          (o) => o.status?.startsWith('Accepted') || o.status?.startsWith('Rejected')
+        ).length;
+        const successRate = resolvedOffers > 0 ? Math.round((acceptedOffers / resolvedOffers) * 100) : 100;
         const bids = allOffers.filter((o) => o.cropId === crop.id);
         const topBid = bids.length ? Math.max(...bids.map((b) => Number(b.offeredPricePerKg))) : null;
 
