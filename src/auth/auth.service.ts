@@ -49,8 +49,9 @@ export class AuthService {
         text: `Your AgriTrack verification code is: ${code}\nThis code expires in 10 minutes.`,
       });
     } catch (err: any) {
-      this.logger.error(`Failed to send email to ${email}: ${err?.message || err}`);
-      throw new BadRequestException('Failed to send verification email. Check SMTP configuration.');
+      const detail = err?.response || err?.message || String(err);
+      this.logger.error(`Failed to send email to ${email}: ${detail}`);
+      throw new BadRequestException(`Failed to send verification email: ${detail}`);
     }
   }
 
