@@ -17,6 +17,9 @@ export class Offer {
   @Column('decimal', { name: 'offered_price_per_kg' })
   offeredPricePerKg!: number;
 
+  @Column('decimal', { name: 'requested_kg', nullable: true })
+  requestedKg!: number | null;
+
   @Column({ default: 'Pending' })
   status!: string;
 

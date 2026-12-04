@@ -27,12 +27,24 @@ export class SyncController {
 
   @Post('offer')
   @Roles('buyer')
-  submitOffer(@Body() body: { cropId: string; price: number }, @Req() req: any) {
+  submitOffer(
+    @Body()
+    body: {
+      cropId: string;
+      price: number;
+      requestedKg?: number;
+      quantityKg?: number;
+      quantity_kg?: number;
+    },
+    @Req() req: any,
+  ) {
+    const qty = Number(body.requestedKg ?? body.quantityKg ?? body.quantity_kg);
     return this.syncService.createOffer(
       body.cropId,
       req.user.email,
       req.user.companyName || req.user.email,
-      Number(body.price)
+      Number(body.price),
+      Number.isNaN(qty) ? undefined : qty,
     );
   }
 

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThan, Repository } from 'typeorm';
 import { CropCycle } from '../crop-cycle.entity';
@@ -50,6 +50,7 @@ export class SyncService {
       buyer_email: o.buyerEmail,
       company_name: o.companyName,
       offered_price_per_kg: Number(o.offeredPricePerKg),
+      requested_kg: o.requestedKg != null ? Number(o.requestedKg) : null,
       status: o.status,
     });
 
@@ -108,6 +109,10 @@ export class SyncService {
       if (rawOffer.offered_price_per_kg) {
         existing.offeredPricePerKg = Number(rawOffer.offered_price_per_kg);
       }
+      const pushedKg = rawOffer.requested_kg ?? rawOffer.requestedKg;
+      if (pushedKg !== undefined && pushedKg !== null && !Number.isNaN(Number(pushedKg))) {
+        existing.requestedKg = Number(pushedKg);
+      }
       await this.offerRepo.save(existing);
     }
 
@@ -149,9 +154,37 @@ export class SyncService {
       });
   }
 
-  async createOffer(cropId: string, buyerEmail: string, companyName: string, price: number) {
+  async createOffer(
+    cropId: string,
+    buyerEmail: string,
+    companyName: string,
+    price: number,
+    requestedKg?: number,
+  ) {
     const crop = await this.cropRepo.findOne({ where: { id: cropId } });
     if (!crop) throw new NotFoundException('Crop batch not found');
+
+    const availableKg =
+      crop.harvestStatus === 'Harvested'
+        ? Number(crop.quantityAvailable ?? 0)
+        : Number(crop.expectedYield ?? crop.quantityAvailable ?? 0);
+
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new BadRequestException('Offer price per kg must be greater than 0.');
+    }
+    if (availableKg <= 0) {
+      throw new BadRequestException('This crop batch has 0 kg available.');
+    }
+    if (requestedKg !== undefined) {
+      if (!Number.isFinite(requestedKg) || requestedKg <= 0) {
+        throw new BadRequestException('Quantity to reserve (kg) must be greater than 0.');
+      }
+      if (requestedKg > availableKg) {
+        throw new BadRequestException(
+          `Requested quantity (${requestedKg} kg) exceeds available stock (${availableKg} kg).`,
+        );
+      }
+    }
 
     const offer = this.offerRepo.create({
       id: generateId(),
@@ -159,15 +192,17 @@ export class SyncService {
       buyerEmail,
       companyName: companyName || buyerEmail,
       offeredPricePerKg: price,
+      requestedKg: requestedKg ?? null,
       status: 'Pending',
     });
     await this.offerRepo.save(offer);
 
     if (crop.farmerId) {
       const ussdCode = process.env.USSD_CODE || '*384*1234#';
+      const qtyLabel = requestedKg ? ` for ${requestedKg} kg of` : ' for your';
       await this.smsService.sendSms(
         crop.farmerId,
-        `AgriTrack Bid: ${offer.companyName} offered KES ${price}/kg for your ${crop.cropType}. Open app or dial ${ussdCode} to respond.`
+        `AgriTrack Bid: ${offer.companyName} offered KES ${price}/kg${qtyLabel} ${crop.cropType}. Open app or dial ${ussdCode} to respond.`
       );
     }
 
