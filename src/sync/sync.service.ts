@@ -148,6 +148,7 @@ export class SyncService {
         return {
           ...crop,
           farmerName: farmer?.name || crop.farmerId,
+          farmerPhone: farmer?.phone || (crop.farmerId?.startsWith("+") || /^0\d{9}$/.test(crop.farmerId || "") ? crop.farmerId : null),
           successRate: `${successRate}%`,
           topBid,
         };
