@@ -105,6 +105,7 @@ export class SyncService {
       // NFR3 Conflict Rule: USSD decision takes precedence if already resolved offline via USSD
       if (existing.status.includes('USSD')) continue;
 
+      const wasAccepted = existing.status?.startsWith('Accepted');
       existing.status = rawOffer.status;
       if (rawOffer.offered_price_per_kg) {
         existing.offeredPricePerKg = Number(rawOffer.offered_price_per_kg);
@@ -114,6 +115,19 @@ export class SyncService {
         existing.requestedKg = Number(pushedKg);
       }
       await this.offerRepo.save(existing);
+
+      const nowAccepted = existing.status?.startsWith('Accepted');
+      const cropAlreadyPushed = upsertCrops.some((c) => c.id === existing.cropId);
+      if (!wasAccepted && nowAccepted && !cropAlreadyPushed && Number(existing.requestedKg) > 0) {
+        const crop = await this.cropRepo.findOne({ where: { id: existing.cropId } });
+        if (crop) {
+          const nextAvail = Math.max(0, Number(crop.quantityAvailable ?? 0) - Number(existing.requestedKg));
+          crop.quantityAvailable = nextAvail;
+          if (nextAvail === 0) crop.harvestStatus = 'Out of Stock';
+          crop.lastModified = now;
+          await this.cropRepo.save(crop);
+        }
+      }
     }
 
     return { success: true };
@@ -216,7 +230,22 @@ export class SyncService {
   }
 
   async respondToCounter(offerId: string, buyerEmail: string, status: string) {
-    await this.offerRepo.update({ id: offerId, buyerEmail }, { status });
+    const existing = await this.offerRepo.findOne({ where: { id: offerId, buyerEmail } });
+    if (!existing) return { success: false };
+    const wasAccepted = existing.status?.startsWith('Accepted');
+    existing.status = status;
+    await this.offerRepo.save(existing);
+
+    if (!wasAccepted && status?.startsWith('Accepted') && Number(existing.requestedKg) > 0) {
+      const crop = await this.cropRepo.findOne({ where: { id: existing.cropId } });
+      if (crop) {
+        const nextAvail = Math.max(0, Number(crop.quantityAvailable ?? 0) - Number(existing.requestedKg));
+        crop.quantityAvailable = nextAvail;
+        if (nextAvail === 0) crop.harvestStatus = 'Out of Stock';
+        crop.lastModified = Date.now();
+        await this.cropRepo.save(crop);
+      }
+    }
     return { success: true };
   }
 

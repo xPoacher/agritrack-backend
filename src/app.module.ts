@@ -13,6 +13,8 @@ import { Offer } from './sync/offer.entity';
 import { UssdController } from './ussd/ussd.controller';
 import { UssdService } from './ussd/ussd.service';
 import { AdminModule } from './admin/admin.module';
+import { Payment } from './payments/payment.entity';
+import { PaymentsModule } from './payments/payments.module';
 
 @Module({
   imports: [
@@ -23,12 +25,13 @@ import { AdminModule } from './admin/admin.module';
       url: process.env.DATABASE_URL,
       ssl: process.env.DB_SSL === 'true',
       extra: process.env.DB_SSL === 'true' ? { ssl: { rejectUnauthorized: false } } : undefined,
-      entities: [CropCycle, Buyer, Farmer, Offer],
+      entities: [CropCycle, Buyer, Farmer, Offer, Payment],
       synchronize: process.env.DB_SYNC === 'true',
     }),
     TypeOrmModule.forFeature([CropCycle, Offer, Farmer]),
     AuthModule,
     AdminModule,
+    PaymentsModule,
   ],
   controllers: [SyncController, UssdController],
   providers: [
