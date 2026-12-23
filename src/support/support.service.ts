@@ -58,11 +58,25 @@ export class SupportService {
 
   private async notifyAdminByEmail(ticket: SupportTicket): Promise<boolean> {
     const apiKey = process.env.BREVO_API_KEY;
-    const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.MAIL_FROM || process.env.SMTP_USER;
-    const adminEmail = process.env.ADMIN_EMAIL || senderEmail;
+    const senderEmail =
+      process.env.BREVO_SENDER_EMAIL ||
+      process.env.MAIL_FROM ||
+      process.env.EMAIL_USER ||
+      process.env.SMTP_USER;
 
-    if (!apiKey || !senderEmail || !adminEmail) {
-      console.log(`[SupportTicket] Saved ${ticket.id} (BREVO_API_KEY / ADMIN_EMAIL missing; skipped email).`);
+    const rawAdmins =
+      process.env.ADMIN_EMAILS ||
+      process.env.ADMIN_EMAIL ||
+      senderEmail ||
+      '';
+
+    const recipients = rawAdmins
+      .split(',')
+      .map((e) => e.trim())
+      .filter((e) => e.includes('@'));
+
+    if (!apiKey || !senderEmail || recipients.length === 0) {
+      console.log(`[SupportTicket] Saved ${ticket.id} (missing BREVO_API_KEY, sender, or valid admin email).`);
       return false;
     }
 
@@ -70,13 +84,13 @@ export class SupportService {
       const res = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: {
-          'accept': 'application/json',
+          accept: 'application/json',
           'api-key': apiKey,
           'content-type': 'application/json',
         },
         body: JSON.stringify({
           sender: { name: 'AgriTrack Support', email: senderEmail },
-          to: [{ email: adminEmail }],
+          to: recipients.map((email) => ({ email })),
           replyTo: { email: ticket.reporterEmail },
           subject: `[AgriTrack ${ticket.severity}] ${ticket.id}: ${ticket.subject}`,
           textContent: [
@@ -84,8 +98,8 @@ export class SupportService {
             `Category: ${ticket.category}`,
             `Severity: ${ticket.severity}`,
             `Reporter: ${ticket.companyName} (${ticket.reporterEmail})`,
-            ``,
-            `Description:`,
+            '',
+            'Description:',
             ticket.description,
           ].join('\n'),
         }),
