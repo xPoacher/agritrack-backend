@@ -15,6 +15,8 @@ import { UssdService } from './ussd/ussd.service';
 import { AdminModule } from './admin/admin.module';
 import { Payment } from './payments/payment.entity';
 import { PaymentsModule } from './payments/payments.module';
+import { SupportTicket } from './support/support-ticket.entity';
+import { SupportModule } from './support/support.module';
 
 @Module({
   imports: [
@@ -25,13 +27,14 @@ import { PaymentsModule } from './payments/payments.module';
       url: process.env.DATABASE_URL,
       ssl: process.env.DB_SSL === 'true',
       extra: process.env.DB_SSL === 'true' ? { ssl: { rejectUnauthorized: false } } : undefined,
-      entities: [CropCycle, Buyer, Farmer, Offer, Payment],
+      entities: [CropCycle, Buyer, Farmer, Offer, Payment, SupportTicket],
       synchronize: process.env.DB_SYNC === 'true',
     }),
-    TypeOrmModule.forFeature([CropCycle, Offer, Farmer]),
+    TypeOrmModule.forFeature([CropCycle, Offer, Farmer, Payment]),
     AuthModule,
     AdminModule,
     PaymentsModule,
+    SupportModule,
   ],
   controllers: [SyncController, UssdController],
   providers: [

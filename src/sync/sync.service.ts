@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThan, Repository } from 'typeorm';
 import { CropCycle } from '../crop-cycle.entity';
 import { Offer } from './offer.entity';
+import { Payment } from '../payments/payment.entity';
 import { Farmer } from '../auth/farmer.entity';
 import { SmsService } from '../sms/sms.service';
 
@@ -181,6 +182,24 @@ export class SyncService {
     price: number,
     requestedKg?: number,
   ) {
+    const now = Date.now();
+    const buyerPayments = await this.paymentRepo.find({
+      where: { buyerEmail, status: 'COMPLETED' },
+      order: { createdAt: 'ASC' },
+    });
+    const hasActiveSub = buyerPayments.some(
+      (p) => p.paymentType === 'SUBSCRIPTION' && p.expiresAt && Number(p.expiresAt) > now,
+    );
+    const unusedCredit = buyerPayments.find(
+      (p) => p.paymentType === 'RESERVATION_FEE' && !p.offerId,
+    );
+    const canSubmitOffers = hasActiveSub || Boolean(unusedCredit);
+    if (!canSubmitOffers) {
+      throw new BadRequestException(
+        'Active subscription (KES 1,500/mo) or reservation fee (KES 150) required before submitting offers.',
+      );
+    }
+
     const crop = await this.cropRepo.findOne({ where: { id: cropId } });
     if (!crop) throw new NotFoundException('Crop batch not found');
 
@@ -216,6 +235,10 @@ export class SyncService {
       status: 'Pending',
     });
     await this.offerRepo.save(offer);
+    if (!hasActiveSub && unusedCredit) {
+      unusedCredit.offerId = offer.id;
+      await this.paymentRepo.save(unusedCredit);
+    }
 
     if (crop.farmerId) {
       const ussdCode = process.env.USSD_CODE || '*384*1234#';
