@@ -21,8 +21,8 @@ export class SyncController {
 
   @Get('marketplace')
   @Roles('buyer', 'admin')
-  getMarketplace(@Query('harvestFrom') harvestFrom?: string, @Query('harvestTo') harvestTo?: string) {
-    return this.syncService.getMarketplace(harvestFrom, harvestTo);
+  getMarketplace(@Query('harvestFrom') harvestFrom?: string, @Query('harvestTo') harvestTo?: string, @Query('buyerEmail') buyerEmail?: string, @Req() req?: any) {
+    return this.syncService.getMarketplace(harvestFrom, harvestTo, req?.user?.email || buyerEmail);
   }
 
   @Post('offer')

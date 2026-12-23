@@ -136,7 +136,17 @@ export class SyncService {
     return { success: true };
   }
 
-  async getMarketplace(harvestFrom?: string, harvestTo?: string) {
+  async getMarketplace(harvestFrom?: string, harvestTo?: string, buyerEmail?: string) {
+    let hasActiveSubForContacts = false;
+    if (buyerEmail) {
+      const now = Date.now();
+      const buyerPayments = await this.paymentRepo.find({
+        where: { buyerEmail, paymentType: 'SUBSCRIPTION', status: 'COMPLETED' },
+      });
+      hasActiveSubForContacts = buyerPayments.some(
+        (p) => p.expiresAt && Number(p.expiresAt) > now,
+      );
+    }
     const allCrops = await this.cropRepo.find();
     const allOffers = await this.offerRepo.find();
     const farmers = await this.farmerRepo.find();
@@ -170,7 +180,10 @@ export class SyncService {
         return {
           ...crop,
           farmerName: farmer?.name || crop.farmerId,
-          farmerPhone: farmer?.phone || (crop.farmerId?.startsWith("+") || /^0\d{9}$/.test(crop.farmerId || "") ? crop.farmerId : null),
+          farmerPhone: hasActiveSubForContacts
+            ? (farmer?.phone || (crop.farmerId?.startsWith("+") || /^0\d{9}$/.test(crop.farmerId || "") ? crop.farmerId : null))
+            : null,
+          contactLocked: !hasActiveSubForContacts,
           successRate: `${successRate}%`,
           topBid,
         };
