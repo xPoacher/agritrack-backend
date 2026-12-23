@@ -24,6 +24,12 @@ export class SupportController {
     });
   }
 
+  @Get('support/tickets/mine')
+  getMyTickets(@Req() req: any) {
+    const email = req.user?.email || req.query?.reporterEmail;
+    return this.supportService.getTicketsByReporter(email);
+  }
+
   @Get('admin/support/tickets')
   getAdminTickets() {
     return this.supportService.getAllTickets();

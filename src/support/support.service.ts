@@ -115,6 +115,14 @@ export class SupportService {
     }
   }
 
+  async getTicketsByReporter(reporterEmail: string) {
+    if (!reporterEmail) return [];
+    return this.ticketRepo.find({
+      where: { reporterEmail },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
   async getAllTickets() {
     return this.ticketRepo.find({ order: { createdAt: 'DESC' } });
   }
