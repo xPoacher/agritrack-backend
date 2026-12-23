@@ -93,7 +93,7 @@ export class SupportService {
       });
       return true;
     } catch (err) {
-      console.error('[SupportTicket] Failed to send admin email:', err?.message || err);
+      console.error('[SupportTicket] Failed to send admin email:', err instanceof Error ? err.message : err);
       return false;
     }
   }

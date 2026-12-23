@@ -18,6 +18,8 @@ export class SyncService {
     @InjectRepository(CropCycle) private readonly cropRepo: Repository<CropCycle>,
     @InjectRepository(Offer) private readonly offerRepo: Repository<Offer>,
     @InjectRepository(Farmer) private readonly farmerRepo: Repository<Farmer>,
+    @InjectRepository(Payment)
+    private readonly paymentRepo: Repository<Payment>,
     private readonly smsService: SmsService,
   ) {}
 
