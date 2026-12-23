@@ -57,43 +57,46 @@ export class SupportService {
   }
 
   private async notifyAdminByEmail(ticket: SupportTicket): Promise<boolean> {
-    const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_USER || process.env.MAIL_USER;
-    const host = process.env.SMTP_HOST || process.env.MAIL_HOST;
-    const user = process.env.SMTP_USER || process.env.MAIL_USER;
-    const pass = process.env.SMTP_PASS || process.env.MAIL_PASS;
-    const port = Number(process.env.SMTP_PORT || process.env.MAIL_PORT || 587);
+    const apiKey = process.env.BREVO_API_KEY;
+    const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.MAIL_FROM || process.env.SMTP_USER;
+    const adminEmail = process.env.ADMIN_EMAIL || senderEmail;
 
-    if (!adminEmail || !host || !user || !pass) {
-      console.log(`[SupportTicket] Saved ${ticket.id} (SMTP env vars not set; logged locally).`);
+    if (!apiKey || !senderEmail || !adminEmail) {
+      console.log(`[SupportTicket] Saved ${ticket.id} (BREVO_API_KEY / ADMIN_EMAIL missing; skipped email).`);
       return false;
     }
 
     try {
-      const transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        auth: { user, pass },
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'accept': 'application/json',
+          'api-key': apiKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: 'AgriTrack Support', email: senderEmail },
+          to: [{ email: adminEmail }],
+          replyTo: { email: ticket.reporterEmail },
+          subject: `[AgriTrack ${ticket.severity}] ${ticket.id}: ${ticket.subject}`,
+          textContent: [
+            `Ticket ID: ${ticket.id}`,
+            `Category: ${ticket.category}`,
+            `Severity: ${ticket.severity}`,
+            `Reporter: ${ticket.companyName} (${ticket.reporterEmail})`,
+            ``,
+            `Description:`,
+            ticket.description,
+          ].join('\n'),
+        }),
       });
-
-      await transporter.sendMail({
-        from: `"AgriTrack Support" <${user}>`,
-        to: adminEmail,
-        replyTo: ticket.reporterEmail,
-        subject: `[AgriTrack ${ticket.severity}] ${ticket.id}: ${ticket.subject}`,
-        text: [
-          `Ticket ID: ${ticket.id}`,
-          `Category: ${ticket.category}`,
-          `Severity: ${ticket.severity}`,
-          `Reporter: ${ticket.companyName} (${ticket.reporterEmail})`,
-          ``,
-          `Description:`,
-          ticket.description,
-        ].join('\n'),
-      });
+      if (!res.ok) {
+        console.error('[SupportTicket] Brevo error:', res.status, await res.text());
+        return false;
+      }
       return true;
     } catch (err) {
-      console.error('[SupportTicket] Failed to send admin email:', err instanceof Error ? err.message : String(err));
+      console.error('[SupportTicket] Brevo request failed:', err instanceof Error ? err.message : String(err));
       return false;
     }
   }
